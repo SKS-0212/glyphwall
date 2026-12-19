@@ -1,0 +1,77 @@
+# Push to main  -> runs the tests and publishes the browser version to GitHub Pages.
+# Push a v* tag -> builds the Windows zip and attaches it to a release.
+#
+# web/mq_js_bundle.js is committed (not downloaded here) so a third party cannot
+# change the build. Replace it when macroquad is upgraded.
+
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  web:
+    if: github.ref_type == 'branch'
+    runs-on: windows-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: ./scripts/build-web.ps1
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  windows:
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: ./scripts/package.ps1
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/glyphwall-windows.zip
+          generate_release_notes: true
+
+  notify:
+    needs: [web, windows]
+    if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tell the portfolio to rebuild
+        env:
+          TOKEN: ${{ secrets.PORTFOLIO_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "PORTFOLIO_DISPATCH_TOKEN is not set. The portfolio will pick this up on its next scheduled build."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/SKS-0212/SKS-0212.github.io/dispatches \
+            -d '{"event_type":"game-updated"}'

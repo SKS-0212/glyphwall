@@ -1,0 +1,73 @@
+[package]
+name = "glyphwall"
+version = "0.1.0"
+edition = "2024"
+description = "A live wallpaper engine that draws animated scenes with nothing but ASCII characters."
+repository = "https://github.com/SKS-0212/glyphwall"
+license = "MIT"
+
+[dependencies]
+# Turns the font into pixels. macroquad already uses the same crate.
+fontdue = "0.9"
+macroquad = "0.4.16"
+
+# The subject finder for the browser, built only by scripts/build-web.ps1.
+[[example]]
+name = "subject"
+path = "web/worker.rs"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Reads the picture for the Picture scene. The browser decodes its own.
+image = { version = "0.24", default-features = false, features = ["jpeg", "png"] }
+# Runs the small AI model that finds the subject of a photo.
+tract-onnx = { version = "0.23", default-features = false }
+
+# On the web only the worker runs the model, and examples use these.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = "0.4"
+tract-onnx = { version = "0.23", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Raw bindings to the Windows API: desktop window, tray icon, file dialog.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Keeps `cargo run` smooth while the scenes are being worked on.
+[profile.dev]
+opt-level = 2
+
+# The AI runtime is large. Without this a test build needs a lot of memory.
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Most of the AI runtime only prepares the model. Small code is enough there,
+# and the part that does the arithmetic (tract-linalg) stays fast.
+[profile.release.package.tract-core]
+opt-level = "s"
+[profile.release.package.tract-data]
+opt-level = "s"
+[profile.release.package.tract-hir]
+opt-level = "s"
+[profile.release.package.tract-nnef]
+opt-level = "s"
+[profile.release.package.tract-onnx]
+opt-level = "s"
+[profile.release.package.tract-onnx-opl]
+opt-level = "s"

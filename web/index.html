@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glyphwall: live ASCII wallpapers</title>
+  <meta name="description" content="Animated wallpapers drawn with nothing but ASCII characters. Try every scene here, save a still image, or run it on your Windows desktop.">
+  <style>
+    :root {
+      --ink: #ecf4ff;
+      --dim: #9aa3bd;
+      --line: #2c2a44;
+      --panel: rgba(10, 8, 24, 0.9);
+      --accent: #ff2aa0;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #070512; overflow: hidden; }
+    body { font: 14px/1.4 "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, monospace; color: var(--ink); }
+    canvas { width: 100%; height: 100%; display: block; outline: none; }
+
+    /* Three rows at most: what to show, tools for that scene, and settings. */
+    #panel {
+      position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+      width: min(1060px, calc(100% - 24px));
+      background: var(--panel); border: 1px solid var(--line);
+      transition: opacity 0.35s, visibility 0.35s;
+    }
+    #panel.away { opacity: 0; visibility: hidden; }
+    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 10px 16px; }
+    .bar + .bar { border-top: 1px solid var(--line); }
+    h1 { font-size: 15px; margin: 0; }
+    h1 b { color: var(--accent); }
+    .end { margin-left: auto; display: flex; gap: 8px; }
+    .label, .note { color: var(--dim); font-size: 13px; }
+    .setting { display: flex; align-items: center; gap: 10px; }
+
+    button, .file, .get {
+      font: inherit; font-size: 13px; color: var(--ink); background: transparent; text-decoration: none;
+      border: 1px solid transparent; padding: 4px 8px; min-height: 32px; cursor: pointer; white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    button:focus-visible, .get:focus-visible, .file:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+    button:disabled { color: var(--dim); cursor: default; }
+    .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+    /* Scenes: plain words, and a line under the one on screen. */
+    #scenes { display: flex; gap: 2px; flex: 1; min-width: 0; }
+    #scenes button { color: var(--dim); border-width: 0 0 2px; padding: 4px 10px; text-transform: capitalize; }
+    #scenes button:hover { color: var(--ink); }
+    #scenes button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+
+    /* Colors: dots, with a ring around the chosen one. */
+    #palettes, #sizes { display: flex; }
+    #palettes button { width: 28px; padding: 0; }
+    #palettes i { width: 14px; height: 14px; border-radius: 50%; outline: 2px solid transparent; outline-offset: 2px; }
+    #palettes button:hover i { outline-color: var(--line); }
+    #palettes button[aria-pressed="true"] i { outline-color: var(--ink); }
+    #sizes button { width: 30px; padding: 0; color: var(--dim); }
+    #sizes button:hover { color: var(--ink); }
+    #sizes button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }
+
+    /* Switches look like a list in a terminal. The second content keeps screen
+       readers from reading the brackets. */
+    .toggle { color: var(--dim); padding: 4px 0; }
+    .toggle::before { content: "[ ]"; content: "[ ]" / ""; white-space: pre; }
+    .toggle:hover, .toggle[aria-pressed="true"] { color: var(--ink); }
+    .toggle[aria-pressed="true"]::before { content: "[x]"; content: "[x]" / ""; color: var(--accent); }
+
+    /* Only things that do something have a frame. */
+    .action { border-color: var(--line); padding: 4px 12px; }
+    .action:hover:not(:disabled) { border-color: var(--dim); }
+    .action.main { border-color: var(--accent); }
+    .get { background: var(--accent); color: #14040d; font-weight: 700; padding: 4px 12px; }
+    .get:hover { background: #ff5cb6; }
+
+    .menu { position: relative; }
+    #save-items {
+      position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 1;
+      background: #0d0a1e; border: 1px solid var(--line); display: grid; min-width: 190px; padding: 4px;
+    }
+    #save-items button { justify-content: start; padding: 6px 10px; }
+    #save-items button:hover, #save-items button:focus-visible { background: var(--line); }
+
+    #message { padding: 0 16px 10px; font-size: 13px; }
+    #message:empty { display: none; }
+    #message.bad { color: #ff9db9; }
+    [hidden] { display: none !important; }
+    #lens { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+    /* Covers the page until the first real frame is drawn. */
+    #loading {
+      position: fixed; inset: 0; z-index: 2; background: #070512;
+      display: grid; place-content: center; gap: 14px; text-align: center;
+      transition: opacity 0.4s, visibility 0.4s;
+    }
+    #loading.done { opacity: 0; visibility: hidden; }
+    #loading div { width: 224px; height: 10px; border: 1px solid var(--line); overflow: hidden; }
+    #loading i { display: block; width: 64px; height: 100%; background: var(--accent); animation: run 1.3s ease-in-out infinite alternate; }
+    @keyframes run { from { transform: translateX(0); } to { transform: translateX(158px); } }
+    @media (prefers-reduced-motion: reduce) { #loading i { animation-duration: 6s; } }
+
+    @media (pointer: coarse) {
+      button, .file, .get { min-height: 40px; }
+      #palettes button, #sizes button { width: 38px; }
+    }
+    @media (max-width: 900px) {
+      .bar { padding: 8px 12px; gap: 6px 18px; }
+      .bar.top { justify-content: space-between; }
+      .label { display: none; }
+      /* The scenes get their own line and scroll sideways if they must. The
+         fade shows that there is more. */
+      #scenes {
+        order: 1; flex: 0 0 100%; overflow-x: auto; scrollbar-width: none; padding-right: 28px;
+        mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+      }
+      #message { padding: 0 12px 8px; }
+    }
+    @media (max-width: 480px) {
+      #panel { bottom: 8px; width: calc(100% - 16px); }
+      .bar { gap: 4px 16px; }
+      #palettes button { width: 31px; }
+      #sizes button { width: 34px; }
+      /* A phone has little to gain from it, and iPhones do not allow it. */
+      #full { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas" tabindex="1" aria-label="Animated ASCII wallpaper"></canvas>
+
+  <video id="lens" muted playsinline aria-hidden="true" tabindex="-1"></video>
+  <div id="loading" role="status"><span id="loading-text">Loading glyphwall</span><div><i></i></div></div>
+
+  <section id="panel" aria-label="Wallpaper controls">
+    <div class="bar top">
+      <h1><b>@</b> glyphwall</h1>
+      <div id="scenes" role="group" aria-label="Scene"></div>
+      <a class="get" href="https://github.com/SKS-0212/glyphwall/releases/latest" target="_blank" rel="noopener">Get it for Windows</a>
+    </div>
+    <div class="bar" id="picture-tools" role="group" aria-label="Picture" hidden>
+      <label class="file action main">Choose a picture<input type="file" id="picture" accept="image/*"></label>
+      <button type="button" class="toggle" id="cutout" aria-pressed="true" title="Show only the subject of a photo (X)">Cut out the subject</button>
+      <span class="note">Your picture stays on this device.</span>
+    </div>
+    <div class="bar" id="mirror-tools" role="group" aria-label="Camera" hidden>
+      <button type="button" class="action main" id="camera">Start camera</button>
+      <button type="button" class="toggle" id="realcolors" aria-pressed="false" title="Use the colors of the camera instead of the theme (R)">Real colors</button>
+      <span class="note">The video stays on this device.</span>
+    </div>
+    <div class="bar">
+      <div class="setting"><span class="label" aria-hidden="true">Colors</span><div id="palettes" role="group" aria-label="Colors"></div></div>
+      <div class="setting"><span class="label" aria-hidden="true">Text</span><div id="sizes" role="group" aria-label="Text size"></div></div>
+      <button type="button" class="toggle" id="clock" aria-pressed="false" title="Show a large clock (T)">Clock</button>
+      <button type="button" class="toggle" id="mouse" aria-pressed="true" title="Let the mouse change the scenes (M)">Mouse effects</button>
+      <div class="end">
+        <div class="menu" id="save-box">
+          <button type="button" class="action" id="save-menu" aria-expanded="false" aria-controls="save-items">Save</button>
+          <div id="save-items" hidden>
+            <button type="button" id="video">Video, 12 seconds</button>
+            <button type="button" id="save">Still image</button>
+          </div>
+        </div>
+        <button type="button" class="action" id="full" title="Full screen (F). H hides these controls.">Full screen</button>
+      </div>
+    </div>
+    <div id="message" role="status"></div>
+  </section>
+
+  <script>
+    // The loader's network plugin (unused here) assigns this without declaring
+    // it, which is an error in strict mode.
+    var register_plugin;
+  </script>
+  <script src="mq_js_bundle.js"></script>
+  <script>
+    "use strict";
+    // The order must match SceneKind::ALL, PALETTES and GlyphSize::ALL in Rust.
+    const SCENES = ["city", "rain", "donut", "fire", "waves", "warp", "picture", "none", "mirror"];
+    const PALETTES = [
+      ["neon", "#ff2aa0"], ["matrix", "#0ab44e"], ["ice", "#409ee8"],
+      ["ember", "#f6660c"], ["racing", "#e8142c"], ["mono", "#d4d4d2"],
+    ];
+    const SIZES = ["small", "medium", "large"];
+    const PICTURE_SIDE = 1280;
+    const VIDEO_SECONDS = 12;
+    // More pixels than this make no difference in characters.
+    const CAMERA_WIDTH = 640;
+    const CAMERA_PROBLEMS = {
+      NotAllowedError: "The camera is blocked. Allow it next to the page's address, then press Start camera.",
+      NotFoundError: "No camera was found.",
+      NotReadableError: "The camera is in use by another program. Close that program and try again.",
+    };
+    const IDLE_SECONDS = 6;
+
+    const $ = (id) => document.getElementById(id);
+    const asked = new URLSearchParams(location.search);
+    const choose = (names, name, fallback) => {
+      const index = names.indexOf(name);
+      return index < 0 ? fallback : index;
+    };
+    const state = {
+      scene: choose(SCENES, asked.get("scene"), 0),
+      palette: choose(PALETTES.map(([name]) => name), asked.get("palette"), 0),
+      size: choose(SIZES, asked.get("size"), 1),
+      clock: asked.get("clock") === "on",
+      cutout: asked.get("cutout") !== "off",
+      mouse: asked.get("mouse") !== "off",
+      realcolors: asked.get("realcolors") === "on",
+    };
+    const PICTURE = SCENES.indexOf("picture");
+    const MIRROR = SCENES.indexOf("mirror");
+    const NONE = SCENES.indexOf("none");
+    // Without a scene only the clock is left, so it is on unless the link says no.
+    if (state.scene === NONE) state.clock = asked.get("clock") !== "off";
+    const alwaysHidden = asked.get("ui") === "0";
+    let keepHidden = alwaysHidden;
+    let idle;
+
+    // The bar fades out when nothing happens for a while, so the picture is
+    // not covered. Any movement, touch or key brings it back.
+    function wake() {
+      if (keepHidden) return;
+      $("panel").classList.remove("away");
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        const inUse = $("panel").matches(":hover") || $("panel").querySelector(":focus-visible");
+        if (inUse || !$("save-items").hidden) wake();
+        else $("panel").classList.add("away");
+      }, IDLE_SECONDS * 1000);
+    }
+
+    function addButtons(box, names, key) {
+      names.forEach((name, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        if (key === "palette") {
+          const dot = document.createElement("i");
+          dot.style.background = PALETTES[index][1];
+          button.append(dot);
+        } else {
+          button.append(key === "size" ? name[0].toUpperCase() : name);
+        }
+        if (key !== "scene") {
+          button.title = name;
+          button.setAttribute("aria-label", name);
+        }
+        button.addEventListener("click", () => change(key, index));
+        box.append(button);
+      });
+    }
+
+    function mark(box, chosen) {
+      [...box.children].forEach((button, index) => button.setAttribute("aria-pressed", index === chosen));
+    }
+
+    function showState() {
+      mark($("scenes"), state.scene);
+      mark($("palettes"), state.palette);
+      mark($("sizes"), state.size);
+      $("clock").setAttribute("aria-pressed", state.clock);
+      $("cutout").setAttribute("aria-pressed", state.cutout);
+      $("mouse").setAttribute("aria-pressed", state.mouse);
+      $("picture-tools").hidden = state.scene !== PICTURE;
+      $("mirror-tools").hidden = state.scene !== MIRROR;
+      $("scenes").children[state.scene]?.scrollIntoView({ block: "nearest", inline: "center" });
+      $("realcolors").setAttribute("aria-pressed", state.realcolors);
+      $("camera").textContent = cameraOn ? "Stop camera" : "Start camera";
+    }
+
+    function say(text, bad = false) {
+      $("message").textContent = text;
+      $("message").classList.toggle("bad", bad);
+      if (text) wake();
+    }
+
+    // Keeps the address in step, so a copied link opens the same wallpaper.
+    function showAddress() {
+      const query = new URLSearchParams({
+        scene: SCENES[state.scene],
+        palette: PALETTES[state.palette][0],
+        size: SIZES[state.size],
+      });
+      if (state.clock) query.set("clock", "on");
+      else if (state.scene === NONE) query.set("clock", "off");
+      if (!state.mouse) query.set("mouse", "off");
+      if (!state.cutout) query.set("cutout", "off");
+      if (state.realcolors) query.set("realcolors", "on");
+      if (alwaysHidden) query.set("ui", "0");
+      try {
+        history.replaceState(null, "", "?" + query);
+      } catch {
+        // Not allowed inside some embedded frames. Nothing depends on it.
+      }
+    }
+
+    function change(key, value) {
+      state[key] = value;
+      // Rust does the same when it gets the scene.
+      if (key === "scene" && value === NONE) state.clock = true;
+      wasm_exports["wall_" + key](Number(value));
+      if (key === "scene") {
+        say("");
+        if (value === MIRROR) startCamera();
+        else stopCamera();
+      }
+      showState();
+      showAddress();
+    }
+
+    // The camera starts only after a click or a key, never because somebody
+    // opened a link. It stops with the scene, and while the page is hidden.
+    let cameraOn = false;
+    let cameraAway = false;
+    // Every start and stop gets a number, so an answer that comes too late is
+    // recognized.
+    let cameraTurn = 0;
+
+    async function startCamera() {
+      if (cameraOn) return;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        say("This browser gives no access to a camera here. It needs a page that starts with https.", true);
+        return;
+      }
+      const turn = ++cameraTurn;
+      cameraOn = true;
+      showState();
+      say("Waiting for the camera. Your browser may ask for permission.");
+      const lens = $("lens");
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+          audio: false,
+        });
+        if (turn !== cameraTurn) {
+          endStream(stream);
+          return;
+        }
+        lens.srcObject = stream;
+        await lens.play();
+      } catch (error) {
+        endStream(stream);
+        if (turn !== cameraTurn) return;
+        stopCamera();
+        say(CAMERA_PROBLEMS[error.name] ?? "The camera did not start. Try again.", true);
+        return;
+      }
+      if (turn !== cameraTurn) return;
+      say("");
+      stream.getVideoTracks()[0].addEventListener("ended", () => {
+        if (turn !== cameraTurn) return;
+        stopCamera();
+        say("The camera was disconnected.", true);
+      });
+
+      const copy = document.createElement("canvas");
+      const context = copy.getContext("2d", { willReadFrequently: true });
+      const next = () => {
+        if (lens.requestVideoFrameCallback) lens.requestVideoFrameCallback(readFrame);
+        else requestAnimationFrame(readFrame);
+      };
+      const readFrame = () => {
+        if (turn !== cameraTurn) return;
+        const shrink = Math.min(1, CAMERA_WIDTH / lens.videoWidth);
+        const width = Math.round(lens.videoWidth * shrink);
+        const height = Math.round(lens.videoHeight * shrink);
+        if (width && height) {
+          if (copy.width !== width || copy.height !== height) {
+            copy.width = width;
+            copy.height = height;
+          }
+          // Flipped, because that is what a mirror does.
+          context.setTransform(-1, 0, 0, 1, width, 0);
+          context.drawImage(lens, 0, 0, width, height);
+          giveBytes(context.getImageData(0, 0, width, height).data);
+          wasm_exports.wall_camera_show(width, height);
+        }
+        next();
+      };
+      next();
+    }
+
+    function endStream(stream) {
+      stream?.getTracks().forEach((track) => track.stop());
+    }
+
+    function stopCamera() {
+      cameraTurn++;
+      if (!cameraOn) return;
+      cameraOn = false;
+      endStream($("lens").srcObject);
+      $("lens").srcObject = null;
+      wasm_exports.wall_camera_stop();
+      say("");
+      showState();
+    }
+
+    function toggleCamera() {
+      if (cameraOn) stopCamera();
+      else startCamera();
+    }
+
+    function tellTime() {
+      const now = new Date();
+      wasm_exports.wall_time(now.getHours(), now.getMinutes());
+    }
+
+    function giveBytes(bytes) {
+      const address = wasm_exports.wall_buffer(bytes.length);
+      new Uint8Array(wasm_exports.memory.buffer, address, bytes.length).set(bytes);
+    }
+
+    async function usePicture(file) {
+      let source, width, height;
+      say("");
+      wasm_exports.wall_loading(1);
+      // Reading a large photo can stop the drawing for a moment. Two frames
+      // later the loading screen is certainly visible.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      try {
+        const image = await createImageBitmap(file);
+        const shrink = Math.min(1, PICTURE_SIDE / Math.max(image.width, image.height));
+        width = Math.max(1, Math.round(image.width * shrink));
+        height = Math.max(1, Math.round(image.height * shrink));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        // The pixels are read right back, so there is no point in sending them
+        // to the graphics card first.
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        context.imageSmoothingQuality = "high";
+        context.drawImage(image, 0, 0, width, height);
+        image.close();
+        source = context.getImageData(0, 0, width, height).data;
+      } catch {
+        wasm_exports.wall_loading(0);
+        say("That file could not be read as a picture. Try a PNG or JPEG.", true);
+        return;
+      }
+      giveBytes(source);
+      const id = wasm_exports.wall_picture_show(width, height);
+      state.scene = PICTURE;
+      stopCamera();
+      showState();
+      // A logo on a plain background needs no model, and then the id is 0.
+      if (id) findSubject(id, width, height, source);
+    }
+
+    // An answer without a mask also ends the loading screen.
+    function showSubject(id, mask = new Uint8Array(0)) {
+      giveBytes(mask);
+      wasm_exports.wall_subject_show(id);
+    }
+
+    // The worker runs the AI model, so the page never freezes. The wallpaper
+    // shows a loading screen until the answer is there.
+    let worker;
+    let newestPicture = 0;
+    function findSubject(id, width, height, pixels) {
+      newestPicture = id;
+      if (!worker) {
+        worker = new Worker("subject-worker.js");
+        worker.onmessage = ({ data }) => {
+          if (data.id !== newestPicture) return;
+          if (data.error) {
+            console.error(data.error);
+            showSubject(data.id);
+            say("The subject could not be found, so the whole picture is shown.");
+            return;
+          }
+          showSubject(data.id, data.mask);
+        };
+        worker.onerror = () => {
+          worker = undefined;
+          showSubject(newestPicture);
+          say("The subject finder did not start, so the whole picture is shown.");
+        };
+      }
+      worker.postMessage({ id, width, height, pixels }, [pixels.buffer]);
+    }
+
+    function download(blob, name) {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    }
+
+    function saveImage() {
+      // The canvas can only be read in the same frame that drew it. This
+      // callback runs right after the one that draws.
+      requestAnimationFrame(() => {
+        $("glcanvas").toBlob((blob) => download(blob, `glyphwall-${SCENES[state.scene]}.png`), "image/png");
+      });
+    }
+
+    function saveVideo() {
+      const types = ["video/mp4;codecs=avc1.640033", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+      const type = window.MediaRecorder && types.find((type) => MediaRecorder.isTypeSupported(type));
+      if (!type) {
+        say("This browser cannot record video. Chrome, Edge and Firefox can.", true);
+        return;
+      }
+
+      // Video needs an even width and height, so every frame is copied to a
+      // canvas that has them.
+      const wall = $("glcanvas");
+      const copy = document.createElement("canvas");
+      copy.width = wall.width & ~1;
+      copy.height = wall.height & ~1;
+      const context = copy.getContext("2d", { alpha: false });
+      const recorder = new MediaRecorder(copy.captureStream(30), { mimeType: type, videoBitsPerSecond: 20e6 });
+      const parts = [];
+      const button = $("save-menu");
+      const started = performance.now();
+      let running = true;
+
+      const copyFrame = () => {
+        if (!running) return;
+        context.drawImage(wall, 0, 0);
+        const left = VIDEO_SECONDS - (performance.now() - started) / 1000;
+        button.textContent = `Recording ${Math.max(0, Math.ceil(left))}s`;
+        if (left <= 0) recorder.stop();
+        else requestAnimationFrame(copyFrame);
+      };
+      const finish = () => {
+        running = false;
+        button.disabled = false;
+        button.textContent = "Save";
+      };
+      recorder.ondataavailable = (event) => parts.push(event.data);
+      recorder.onerror = () => {
+        finish();
+        say("The recording failed. Try a smaller window.", true);
+      };
+      recorder.onstop = () => {
+        finish();
+        const ending = type.startsWith("video/mp4") ? "mp4" : "webm";
+        download(new Blob(parts, { type }), `glyphwall-${SCENES[state.scene]}.${ending}`);
+        say("Video saved. For a wallpaper that keeps moving on your desktop, use the Windows app.");
+      };
+      button.disabled = true;
+      say("");
+      recorder.start();
+      requestAnimationFrame(copyFrame);
+    }
+
+    function openSaveMenu(open) {
+      $("save-items").hidden = !open;
+      $("save-menu").setAttribute("aria-expanded", open);
+    }
+
+    function toggleFullScreen() {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen().catch(() => {});
+    }
+
+    const next = (key, count) => change(key, (state[key] + 1) % count);
+    const shortcuts = {
+      c: () => next("palette", PALETTES.length),
+      s: () => next("size", SIZES.length),
+      t: () => change("clock", !state.clock),
+      x: () => change("cutout", !state.cutout),
+      m: () => change("mouse", !state.mouse),
+      r: () => change("realcolors", !state.realcolors),
+      f: toggleFullScreen,
+      h: () => {
+        keepHidden = !$("panel").classList.contains("away");
+        $("panel").classList.toggle("away", keepHidden);
+      },
+    };
+
+    function start() {
+      addButtons($("scenes"), SCENES, "scene");
+      addButtons($("palettes"), PALETTES.map(([name]) => name), "palette");
+      addButtons($("sizes"), SIZES, "size");
+      $("clock").addEventListener("click", () => change("clock", !state.clock));
+      $("cutout").addEventListener("click", () => change("cutout", !state.cutout));
+      $("mouse").addEventListener("click", () => change("mouse", !state.mouse));
+      $("camera").addEventListener("click", toggleCamera);
+      $("realcolors").addEventListener("click", () => change("realcolors", !state.realcolors));
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          cameraAway = cameraOn;
+          stopCamera();
+        } else if (cameraAway) {
+          cameraAway = false;
+          startCamera();
+        }
+      });
+      $("save-menu").addEventListener("click", () => openSaveMenu($("save-items").hidden));
+      for (const [id, save] of [["video", saveVideo], ["save", saveImage]]) {
+        $(id).addEventListener("click", () => {
+          openSaveMenu(false);
+          $("save-menu").focus({ focusVisible: false });
+          save();
+        });
+      }
+      addEventListener("pointerdown", (event) => {
+        if (!$("save-box").contains(event.target)) openSaveMenu(false);
+      });
+      $("full").addEventListener("click", toggleFullScreen);
+      $("picture").addEventListener("change", (event) => {
+        if (event.target.files[0]) usePicture(event.target.files[0]);
+        event.target.value = "";
+      });
+      addEventListener("dragover", (event) => event.preventDefault());
+      addEventListener("drop", (event) => {
+        event.preventDefault();
+        if (event.dataTransfer.files[0]) usePicture(event.dataTransfer.files[0]);
+      });
+      addEventListener("keydown", (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key === "Escape" && !$("save-items").hidden) {
+          openSaveMenu(false);
+          $("save-menu").focus();
+        }
+        const scene = Number(event.key) - 1;
+        if (scene >= 0 && scene < SCENES.length) change("scene", scene);
+        else shortcuts[event.key.toLowerCase()]?.();
+        if (event.key.toLowerCase() !== "h") wake();
+      });
+      for (const name of ["pointermove", "pointerdown", "focusin"]) addEventListener(name, wake);
+      wake();
+
+      tellTime();
+      setInterval(tellTime, 1000);
+      for (const key of ["scene", "palette", "size", "clock", "cutout", "mouse", "realcolors"]) wasm_exports["wall_" + key](Number(state[key]));
+      showState();
+
+      // The choices above count from the next frame on. One more, and the
+      // page has the right size and scene.
+      let frames = 3;
+      const uncover = () => (--frames ? requestAnimationFrame(uncover) : $("loading").classList.add("done"));
+      requestAnimationFrame(uncover);
+    }
+
+    if (alwaysHidden) $("panel").classList.add("away");
+    load("glyphwall.wasm");
+    const late = setTimeout(() => {
+      $("loading-text").textContent = "Still loading. If nothing happens, try another browser: this one may not support WebGL.";
+    }, 15000);
+    const waiting = setInterval(() => {
+      if (typeof wasm_exports === "undefined" || !wasm_exports?.wall_scene) return;
+      clearInterval(waiting);
+      clearTimeout(late);
+      start();
+    }, 30);
+  </script>
+</body>
+</html>
